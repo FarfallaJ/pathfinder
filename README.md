@@ -1,5 +1,7 @@
 # Pathfinder
 
+[![tests](https://github.com/FarfallaJ/pathfinder/actions/workflows/tests.yml/badge.svg)](https://github.com/FarfallaJ/pathfinder/actions/workflows/tests.yml)
+
 Phishing & URL analysis for CTI and SOC triage. Pathfinder takes a suspicious
 **URL** or **email (.eml)**, scouts the route it takes without clicking it in a
 real browser, marks the hazards, and extracts the indicators it discovers — then
