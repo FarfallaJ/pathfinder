@@ -44,9 +44,27 @@ def render(url: str, screenshot_dir: str | None = None,
     out: dict = {"available": True, "requested_url": url, "error": None}
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            ctx = browser.new_context(user_agent=_BROWSER_UA,
-                                      ignore_https_errors=True)
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--disable-blink-features=AutomationControlled"])
+            ctx = browser.new_context(
+                user_agent=_BROWSER_UA, ignore_https_errors=True,
+                locale="en-US", timezone_id="America/New_York",
+                viewport={"width": 1366, "height": 768},
+                extra_http_headers={
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "Upgrade-Insecure-Requests": "1",
+                })
+            # Modest stealth only: hide the obvious headless tells. This does NOT
+            # attempt to solve any "verify you are human" / CAPTCHA challenge.
+            try:
+                ctx.add_init_script(
+                    "Object.defineProperty(navigator,'webdriver',{get:()=>undefined});"
+                    "window.chrome={runtime:{}};"
+                    "Object.defineProperty(navigator,'languages',{get:()=>['en-US','en']});"
+                    "Object.defineProperty(navigator,'plugins',{get:()=>[1,2,3,4,5]});")
+            except Exception:  # noqa: BLE001
+                pass
             page = ctx.new_page()
             resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
             try:
@@ -63,7 +81,8 @@ def render(url: str, screenshot_dir: str | None = None,
                 out["html"] = page.content()[:300_000]
             except Exception:  # noqa: BLE001
                 out["html"] = ""
-            shot_dir = screenshot_dir or os.getcwd()
+            from .config import screenshot_dir as _default_dir
+            shot_dir = screenshot_dir or _default_dir()
             try:
                 os.makedirs(shot_dir, exist_ok=True)
                 path = os.path.join(shot_dir, f"pathfinder_{_safe_name(url)}.png")

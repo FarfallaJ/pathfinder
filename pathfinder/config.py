@@ -36,6 +36,9 @@ def _load_dotenv() -> None:
         found = ""
     if found:
         candidates.append(Path(found))
+    # The project's own .env, so keys/settings load even when the server is
+    # launched from an unrelated cwd (e.g. C:\\WINDOWS\\System32 under Claude).
+    candidates.append(Path(__file__).resolve().parent.parent / ".env")
     for p in candidates:
         try:
             if p and p.is_file():
@@ -57,3 +60,13 @@ def get_key(name: str) -> str | None:
         return station_key(name)
     except Exception:  # noqa: BLE001
         return None
+
+
+def screenshot_dir() -> str:
+    """Where browser screenshots are saved: $PATHFINDER_SCREENSHOT_DIR, else
+    ~/Pictures/pathfinder. Never the cwd, which may not be writable."""
+    _load_dotenv()
+    val = os.environ.get("PATHFINDER_SCREENSHOT_DIR")
+    if val:
+        return os.path.expandvars(os.path.expanduser(val))
+    return str(Path.home() / "Pictures" / "pathfinder")

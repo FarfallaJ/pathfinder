@@ -3,7 +3,8 @@ from __future__ import annotations
 from urllib.parse import urlparse
 
 from . import (urltools, redirect, infra, brand, typosquat, render, emailmsg,
-               iocs, score, station, safebrowsing, phishtank, browser)
+               iocs, score, station, safebrowsing, phishtank, browser, challenge,
+               wayback)
 
 
 def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
@@ -14,22 +15,87 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
     host = urlparse(final).hostname
 
     typo = typosquat.analyze(host)
-    page = brand.analyze_page(red.get("final_body", ""), host)
     rnd = render.scan(final) if do_render else None
 
+    # Was the static fetch answered by a bot-protection challenge (Cloudflare
+    # "Just a moment...", etc.) instead of the real page?
+    static_ch = challenge.detect(status=red.get("final_status"),
+                                 headers=red.get("final_headers"),
+                                 body=red.get("final_body"), url=final)
+    st = red.get("final_status")
+    # Only a successful response is the site's real content; a 4xx/5xx body is
+    # an error/block page even when no vendor is recognized.
+    static_ok = bool(st and 200 <= st < 300) and not static_ch
+    page = (brand.analyze_page(red.get("final_body", ""), host) if static_ok
+            else _blocked_page(red.get("final_body", "")))
+    content_analyzed = static_ok
+
     br = None
+    browser_ch = None
     if do_browser:
         br = browser.render(final, screenshot_dir=screenshot_dir)
         if br.get("available") and not br.get("error"):
             b_host = urlparse(br.get("final_url") or final).hostname
-            # Re-run page analysis on the JS-rendered DOM (catches dynamic forms).
-            if br.get("html"):
-                page = brand.analyze_page(br["html"], b_host)
-            # Cloaking: the browser landed on a different registrable than the
-            # static fetch — a common evasion (benign content shown to scanners).
-            s_reg, b_reg = typosquat.registrable(host), typosquat.registrable(b_host)
-            br["cloaking"] = bool(b_reg and s_reg and b_reg != s_reg)
-            br["js_redirect"] = bool(br.get("final_url") and br["final_url"] != final)
+            browser_ch = challenge.detect(status=br.get("status"),
+                                          body=br.get("html"),
+                                          title=br.get("title"),
+                                          url=br.get("final_url"))
+            if browser_ch:
+                # The browser only saw the challenge: its DOM, title and the
+                # redirect to the challenge URL say nothing about the site.
+                br["cloaking"] = False
+                br["js_redirect"] = False
+                br["challenge_url"] = br.get("final_url")
+            else:
+                # Re-run page analysis on the JS-rendered DOM (catches dynamic forms).
+                if br.get("html"):
+                    page = brand.analyze_page(br["html"], b_host)
+                    content_analyzed = True
+                # Cloaking: the browser landed on a different registrable than the
+                # static fetch — a common evasion (benign content shown to scanners).
+                s_reg, b_reg = typosquat.registrable(host), typosquat.registrable(b_host)
+                br["cloaking"] = bool(b_reg and s_reg and b_reg != s_reg)
+                br["js_redirect"] = bool(br.get("final_url") and br["final_url"] != final)
+    page["analyzed"] = content_analyzed
+
+    blocker = browser_ch or static_ch
+    bot_protection = None
+    if static_ch or browser_ch:
+        vendor = challenge.label(blocker["vendor"])
+        bot_protection = {
+            "detected": True,
+            "vendor": blocker["vendor"],
+            "vendor_name": vendor,
+            "blocked_static_fetch": bool(static_ch),
+            "blocked_browser": bool(browser_ch),
+            "content_analyzed": content_analyzed,
+            "evidence": {"static": static_ch, "browser": browser_ch},
+            "note": _bp_note(vendor, static_ch, browser_ch, content_analyzed, st),
+        }
+
+    # Bot-block fallback: if the live page was hidden by a challenge, try an
+    # archived copy (keyless, read-only — never solves the challenge). Archived
+    # findings are historical and lower-confidence, and are labeled as such.
+    fallback = None
+    if bot_protection and not content_analyzed and (do_browser or do_render):
+        arch = wayback.fetch(final)
+        if arch and arch.get("html"):
+            apage = brand.analyze_page(arch["html"], host)
+            fallback = {
+                "source": "wayback-archive",
+                "snapshot_url": arch.get("snapshot_url"),
+                "timestamp": arch.get("timestamp"),
+                "title": apage.get("title"),
+                "login_form": apage.get("login_form"),
+                "impersonates": apage.get("impersonates"),
+                "note": "Findings from an archived snapshot; live page was blocked.",
+            }
+            # Fold archived signals in so scoring can use them — marked as archive.
+            if apage.get("login_form") or apage.get("impersonates"):
+                page = {**apage, "analyzed": False, "source": "wayback-archive"}
+        else:
+            fallback = {"source": "wayback-archive", "found": False,
+                        "note": "No archived snapshot available for this URL."}
 
     ips = infra.resolve(host)
     analysis = {
@@ -58,6 +124,8 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
         "typosquat": typo,
         "render": rnd,
         "browser": br,
+        "bot_protection": bot_protection,
+        "fallback": fallback,
         "reputation": {
             "safe_browsing": safebrowsing.check(final),
             "phishtank": phishtank.check(final),
@@ -69,7 +137,57 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
     analysis.update(score=s, verdict=v, signals=sigs)
     if do_enrich:
         analysis["enrichment"] = station.enrich_iocs(analysis["iocs"])
+        s, v, sigs = score.compute(analysis)
+        analysis.update(score=s, verdict=v, signals=sigs)
+    analysis["screenshot"] = _screenshot(analysis)
+    analysis["summary"] = _summary(analysis)
     return analysis
+
+
+def _screenshot(analysis: dict) -> str | None:
+    """Best available screenshot: headless browser capture, else urlscan URL."""
+    br = analysis.get("browser") or {}
+    if br.get("screenshot_path"):
+        return br["screenshot_path"]
+    rnd = analysis.get("render") or {}
+    if rnd and rnd.get("screenshot_url"):
+        return rnd["screenshot_url"]
+    return None
+
+
+def _summary(analysis: dict) -> str:
+    """One-line human summary: verdict, score, and the top contributing reason."""
+    v = (analysis.get("verdict") or "unknown").upper()
+    sc = analysis.get("score")
+    pos = [x for x in (analysis.get("signals") or []) if x.get("weight", 0) > 0]
+    top = max(pos, key=lambda x: x["weight"], default=None)
+    reason = top["detail"] if top else "no strong phishing signals fired"
+    host = (analysis.get("url") or {}).get("host")
+    where = f" [{host}]" if host else ""
+    return f"{v} ({sc}/100){where} — {reason}"
+
+
+def _bp_note(vendor, static_ch, browser_ch, analyzed, static_status) -> str:
+    if not analyzed:
+        where = ("both the static fetch and the headless browser"
+                 if browser_ch and (static_ch or static_status)
+                 else "the headless browser" if browser_ch else "the static fetch")
+        extra = (f" (static fetch got HTTP {static_status})"
+                 if browser_ch and not static_ch and static_status else "")
+        return (f"{vendor} blocked {where} with a bot challenge{extra}; "
+                "page content was NOT analyzed.")
+    if browser_ch:
+        return (f"{vendor} challenged the headless browser; page signals come "
+                "from the static fetch only (JS-rendered content not checked).")
+    return (f"{vendor} challenged the static fetch, but the headless browser "
+            "got through; page signals come from the browser.")
+
+
+def _blocked_page(html: str) -> dict:
+    """Page result for a challenge page: keep its title for the record, but
+    report no brand/form findings, since the real content was never seen."""
+    return {"title": challenge._title(html or "")[:200], "login_form": False,
+            "impersonates": [], "analyzed": False}
 
 
 def analyze_email(raw: bytes, do_render: bool = False, do_enrich: bool = False,
@@ -88,7 +206,7 @@ def analyze_email(raw: bytes, do_render: bool = False, do_enrich: bool = False,
         analysis["link_analysis"] = link
         # Lift the link's analysis up for scoring context.
         for k in ("url", "infra", "brand", "typosquat", "render", "browser",
-                  "reputation"):
+                  "bot_protection", "reputation"):
             analysis[k] = link.get(k) or analysis.get(k)
     analysis["iocs"] = iocs.extract(analysis)
     if analysis.get("link_analysis"):
@@ -99,4 +217,6 @@ def analyze_email(raw: bytes, do_render: bool = False, do_enrich: bool = False,
     analysis.update(score=s, verdict=v, signals=sigs)
     if do_enrich:
         analysis["enrichment"] = station.enrich_iocs(analysis["iocs"])
+    analysis["screenshot"] = _screenshot(analysis)
+    analysis["summary"] = _summary(analysis)
     return analysis

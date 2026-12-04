@@ -32,6 +32,9 @@ def _render_text(a: dict) -> str:
         b = a.get("brand", {})
         if b.get("title"):
             L.append(f"Page title: {b['title']}")
+        bp = a.get("bot_protection") or {}
+        if bp.get("detected"):
+            L.append(f"🛡  Bot protection: {bp.get('vendor_name')} — {bp.get('note')}")
     else:
         em = a.get("email", {})
         L.append(f"From:   {em.get('from')}  (domain {em.get('from_domain')})")

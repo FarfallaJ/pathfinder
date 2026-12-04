@@ -80,7 +80,11 @@ def build_server():
         that fired, plus the indicators discovered. render=True adds a urlscan
         screenshot; browser=True renders in headless Chromium (JS final URL,
         dynamic forms, cloaking detection); enrich=True also runs Station on the
-        discovered indicators for reputation and attribution."""
+        discovered indicators for reputation and attribution. Every result
+        includes a one-line `summary` (verdict, score, top reason) and, when a
+        render/browser was run, a `screenshot` (local path or urlscan URL). If a
+        bot challenge blocks the live page, a keyless Wayback-archive fallback is
+        tried (never solves the challenge)."""
         return _analyze_url(url, render, browser, enrich)
 
     @mcp.tool()
