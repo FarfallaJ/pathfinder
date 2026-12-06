@@ -97,6 +97,15 @@ def build_server():
         return _analyze_email(eml_text, render, browser, enrich)
 
     @mcp.tool()
+    def find_lookalikes(domain: str, limit: int = 200) -> dict:
+        """Generate dnstwist-style lookalike domains of `domain` (typo, homoglyph,
+        TLD-swap, combo-squat) and return which ones are actually registered (they
+        resolve), each tagged with the technique that produced it and the known
+        brand it mimics. Proactive brand-abuse / typosquat monitoring."""
+        from .lookalike import find
+        return find(domain, limit=limit)
+
+    @mcp.tool()
     def check_reputation(url: str) -> dict:
         """Fast reputation-only check of a URL against Google Safe Browsing and
         PhishTank, without the full structural analysis."""

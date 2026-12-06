@@ -56,3 +56,32 @@ def test_scam_lookalike_now_scores():
     codes = {x["code"] for x in sigs}
     assert "cert-anomaly" in codes and "typosquat" in codes
     assert v in ("suspicious", "phishing") and s >= 35
+
+
+# ---- 5c: lookalike-domain finder ----
+def test_generate_covers_techniques():
+    from pathfinder import lookalike
+    doms = {v["domain"] for v in lookalike.generate("backmarket.com")}
+    assert "backmarket.sbs" in doms          # tld-swap
+    assert "backmarket-login.com" in doms    # combo-squat
+    assert "backm4rket.com" in doms          # homoglyph a->4
+
+
+def test_find_returns_registered_lookalikes():
+    from pathfinder import lookalike
+    live = {"backmarket-login.com", "backmarket.sbs"}
+
+    def resolver(d):
+        return ["1.2.3.4"] if d in live else []
+
+    out = lookalike.find("backmarket.com", resolver=resolver, limit=300)
+    regd = {r["domain"] for r in out["registered"]}
+    assert regd == live and out["registered_count"] == 2
+    bl = [r for r in out["registered"] if r["domain"] == "backmarket-login.com"][0]
+    assert bl["mimics_brand"] == "backmarket" and bl["technique"] == "combo-squat"
+
+
+def test_find_none_registered():
+    from pathfinder import lookalike
+    out = lookalike.find("backmarket.com", resolver=lambda d: [], limit=50)
+    assert out["registered_count"] == 0 and out["registered"] == []
