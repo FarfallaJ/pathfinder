@@ -85,3 +85,56 @@ def test_find_none_registered():
     from pathfinder import lookalike
     out = lookalike.find("backmarket.com", resolver=lambda d: [], limit=50)
     assert out["registered_count"] == 0 and out["registered"] == []
+
+
+# ---- 5d: WHOIS/DNS/mail records ----
+def test_records_parses_rdap_and_dns():
+    from pathfinder import records
+
+    def rdap(url):
+        return {"entities": [{"roles": ["registrar"],
+                              "vcardArray": ["vcard", [["fn", {}, "text", "GoDaddy.com, LLC"]]]}],
+                "events": [{"eventAction": "registration", "eventDate": "2002-05-10T00:00:00Z"},
+                           {"eventAction": "expiration", "eventDate": "2034-05-10T00:00:00Z"}],
+                "nameservers": [{"ldhName": "NS1.EXAMPLE.COM"}, {"ldhName": "ns2.example.com."}]}
+
+    def dns(name, rtype):
+        if rtype == "MX":
+            return ["10 mail.example.com."]
+        if name == "example.com" and rtype == "TXT":
+            return ["v=spf1 include:_spf.google.com ~all", "google-site-verification=x"]
+        if name == "_dmarc.example.com" and rtype == "TXT":
+            return ["v=DMARC1; p=reject; rua=mailto:dmarc@example.com"]
+        return []
+
+    out = records.records("example.com", dns_query=dns, rdap_http=rdap)
+    assert out["registrar"] == "GoDaddy.com, LLC"
+    assert out["created"].startswith("2002") and out["expires"].startswith("2034")
+    assert "ns1.example.com" in out["nameservers"]
+    assert out["spf"].startswith("v=spf1")
+    assert out["dmarc_policy"] == "reject" and out["mail_auth"] == "enforced"
+
+
+def test_records_mail_auth_none():
+    from pathfinder import records
+    out = records.records("ex.com", dns_query=lambda n, t: [], rdap_http=lambda u: {})
+    assert out["mail_auth"] == "none" and out["registrar"] is None
+
+
+# ---- 5e: exposed-cert hostnames ----
+def test_certhosts_flags_sensitive_surface():
+    from pathfinder import certhosts
+
+    def fetch(d):
+        return {"www.example.com", "admin.example.com", "dev.api.example.com",
+                "shop.example.com", "vpn.example.com", "kibana.example.com",
+                "example.com"}
+
+    out = certhosts.find("example.com", fetch=fetch)
+    cats = {s["host"]: s["category"] for s in out["sensitive"]}
+    assert cats["admin.example.com"] == "admin-panel"
+    assert cats["vpn.example.com"] == "remote-access"
+    assert cats["dev.api.example.com"] == "non-prod"
+    assert cats["kibana.example.com"] == "monitoring"
+    assert "www.example.com" not in cats and "shop.example.com" not in cats
+    assert out["total"] == 7

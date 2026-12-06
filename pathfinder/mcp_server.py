@@ -106,6 +106,22 @@ def build_server():
         return find(domain, limit=limit)
 
     @mcp.tool()
+    def dns_records(domain: str) -> dict:
+        """WHOIS/DNS/mail OSINT for a domain: registrar and registration/expiry
+        dates (RDAP), nameservers, MX, SPF and DMARC records, plus a quick mail-auth
+        posture (enforced / partial / none)."""
+        from .records import records
+        return records(domain)
+
+    @mcp.tool()
+    def exposed_hostnames(domain: str) -> dict:
+        """Enumerate a domain's subdomains from Certificate Transparency and flag the
+        sensitive ones (non-prod, admin panels, databases, remote access, CI/DevOps,
+        monitoring, mail, auth, secrets) as attack surface."""
+        from .certhosts import find
+        return find(domain)
+
+    @mcp.tool()
     def check_reputation(url: str) -> dict:
         """Fast reputation-only check of a URL against Google Safe Browsing and
         PhishTank, without the full structural analysis."""
