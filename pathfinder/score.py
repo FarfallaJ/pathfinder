@@ -11,6 +11,47 @@ def _sig(signals, code, weight, severity, detail):
                     "detail": detail})
 
 
+# TLDs overwhelmingly used by bulk scam / bulletproof registrations. A legitimate
+# multi-domain cert almost never sprawls across these.
+_JUNK_TLDS = {
+    "sbs", "vip", "loan", "win", "top", "xyz", "icu", "cyou", "cfd", "bond",
+    "rest", "quest", "mom", "lol", "makeup", "beauty", "hair", "skin", "monster",
+    "boats", "click", "gdn", "cam", "bar", "men", "date", "faith", "science",
+    "party", "trade", "download", "racing", "stream", "country", "cricket",
+    "webcam", "kim", "accountant", "review", "fit", "autos",
+}
+
+
+def _cert_anomaly(tls: dict | None, host: str | None) -> list[str]:
+    """Reasons a TLS cert looks like shared scam / bulletproof infrastructure:
+    the subject doesn't match the served domain, or the SAN sprawls across many
+    unrelated domains, especially on junk TLDs. Returns [] for a normal cert."""
+    if not tls:
+        return []
+    san = tls.get("san") or []
+    subject = (tls.get("subject") or "").strip().lower().lstrip("*.")
+    host_reg = registrable(host)
+    regs = set()
+    for s in san:
+        r = registrable((s or "").strip().lower().lstrip("*."))
+        if r:
+            regs.add(r)
+    junk = {r for r in regs if r.rsplit(".", 1)[-1] in _JUNK_TLDS}
+    subj_reg = registrable(subject) if subject else ""
+    mismatch = bool(subj_reg and host_reg and subj_reg != host_reg
+                    and host_reg not in regs)
+    reasons: list[str] = []
+    if len(regs) >= 6 and len(junk) >= 3:
+        reasons.append(f"TLS cert SAN spans {len(regs)} unrelated domains, "
+                       f"{len(junk)} on junk TLDs — shared scam/bulletproof cert")
+    elif len(junk) >= 4:
+        reasons.append(f"TLS cert SAN sprawls across {len(junk)} junk-TLD domains")
+    elif mismatch and junk:
+        reasons.append(f"TLS cert subject ({tls.get('subject')}) doesn't match the "
+                       f"served domain and the SAN includes junk-TLD domains")
+    return reasons
+
+
 def compute(analysis: dict) -> tuple[int, str, list[dict]]:
     """Return (score 0-100, verdict, signals) from an analysis dict."""
     signals: list[dict] = []
@@ -95,6 +136,10 @@ def compute(analysis: dict) -> tuple[int, str, list[dict]]:
         _sig(signals, "free-cert-on-new-lookalike", 10, "medium",
              f"Free TLS cert ({tls.get('issuer')}) on a newly-registered "
              f"brand-impersonating domain ({age}d old)")
+
+    cert_reasons = _cert_anomaly(tls, url.get("host") or infra.get("domain"))
+    if cert_reasons:
+        _sig(signals, "cert-anomaly", 22, "high", "; ".join(cert_reasons))
 
     rv = (render.get("urlscan_verdict") or "").lower()
     if rv == "malicious":

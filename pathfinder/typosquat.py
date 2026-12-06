@@ -23,7 +23,64 @@ BRANDS: dict[str, list[str]] = {
     "wellsfargo": ["wellsfargo.com"],
     "bankofamerica": ["bankofamerica.com"],
     "coinbase": ["coinbase.com"],
+    # retail / marketplaces (frequently cloned for scams)
+    "backmarket": ["backmarket.com"],
+    "ebay": ["ebay.com"],
+    "walmart": ["walmart.com"],
+    "target": ["target.com"],
+    "bestbuy": ["bestbuy.com"],
+    "costco": ["costco.com"],
+    "aliexpress": ["aliexpress.com"],
+    "alibaba": ["alibaba.com"],
+    "shopify": ["shopify.com"],
+    "etsy": ["etsy.com"],
+    # payments / fintech / exchanges
+    "venmo": ["venmo.com"],
+    "cashapp": ["cash.app", "cashapp.com"],
+    "zelle": ["zellepay.com"],
+    "stripe": ["stripe.com"],
+    "revolut": ["revolut.com"],
+    "binance": ["binance.com"],
+    "kraken": ["kraken.com"],
+    "americanexpress": ["americanexpress.com", "amex.com"],
+    "citi": ["citi.com", "citibank.com"],
+    "capitalone": ["capitalone.com"],
+    "hsbc": ["hsbc.com"],
+    "barclays": ["barclays.co.uk", "barclays.com"],
+    "santander": ["santander.com"],
+    # shipping / gov / telecom / platforms
+    "usps": ["usps.com"],
+    "royalmail": ["royalmail.com"],
+    "irs": ["irs.gov"],
+    "att": ["att.com"],
+    "verizon": ["verizon.com"],
+    "whatsapp": ["whatsapp.com"],
+    "steam": ["steampowered.com", "steamcommunity.com"],
+    "spotify": ["spotify.com"],
 }
+
+
+def _load_extra_brands() -> None:
+    """Merge user-supplied brands from $PATHFINDER_BRANDS_FILE (JSON: brand ->
+    [domains]) into BRANDS, so the list is extensible without editing code."""
+    import json
+    import os
+    path = os.environ.get("PATHFINDER_BRANDS_FILE")
+    if not path:
+        return
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as fh:
+            extra = json.load(fh) or {}
+        for brand, domains in extra.items():
+            b = str(brand).strip().lower()
+            doms = [str(d).strip().lower() for d in (domains or []) if d]
+            if b and doms:
+                BRANDS[b] = sorted(set(BRANDS.get(b, [])) | set(doms))
+    except Exception:  # noqa: BLE001 — a bad brands file must never break analysis
+        pass
+
+
+_load_extra_brands()
 
 # characters attackers swap to mimic letters
 _HOMOGLYPHS = str.maketrans({
