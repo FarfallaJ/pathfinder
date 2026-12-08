@@ -213,7 +213,7 @@ response.
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest        # 84 tests, network mocked (no keys or network needed)
+python -m pytest        # 88 tests, network mocked (no keys or network needed)
 ```
 
 CI runs the suite on every push.

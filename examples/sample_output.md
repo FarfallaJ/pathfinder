@@ -2,10 +2,9 @@
 
 > **Illustrative sample, generated offline.** Produced by
 > [`generate_sample.py`](generate_sample.py): a fake "Example Bank" page served
-> from 127.0.0.1, every other connection blocked, and no API keys loaded. Domain
-> age, TLS and the reputation lookups therefore had nothing to return: Safe
-> Browsing shows as unconfigured, and PhishTank's blocked lookup is printed as
-> "not listed" — offline, that means *not checked*, not clean. All values are
+> from 127.0.0.1, every other connection blocked, and no API keys loaded — so
+> domain age and TLS are absent and both reputation lookups show as *not
+> checked*. All values are
 > documentation-reserved (`.example`, 192.0.2.0/24, 127.0.0.1); nothing here is
 > real infrastructure or attributed to any actor.
 
@@ -21,8 +20,8 @@ Hosting IPs: 127.0.0.1
 Page title: Example Bank - Sign in
 
 Reputation:
-  Safe Browsing: (no GSB_API_KEY set)
-  PhishTank: not listed
+  Safe Browsing: not checked (GSB_API_KEY not set)
+  PhishTank: not checked (network error)
 
 Headless render (Playwright):
   Browser final URL: http://login-portal.example/signin
@@ -48,8 +47,8 @@ Subject: Unusual sign-in activity on your account
 Auth:   SPF=fail DKIM=fail DMARC=fail
 
 Reputation:
-  Safe Browsing: (no GSB_API_KEY set)
-  PhishTank: not listed
+  Safe Browsing: not checked (GSB_API_KEY not set)
+  PhishTank: not checked (network error)
 
 Signals:
   [  high] Password/login form present on the landing page

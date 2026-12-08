@@ -14,6 +14,30 @@ _EMOJI = {"phishing": "🔴", "suspicious": "🟠", "likely-benign": "🟢",
           "inconclusive": "⚪"}
 
 
+def _was_checked(rep: dict) -> bool:
+    """Did the reputation source actually answer? Results carry ``checked``; for
+    older dicts without it, any error / rate limit / missing key means no."""
+    if "checked" in rep:
+        return bool(rep["checked"])
+    return bool(rep) and not (rep.get("error") or rep.get("rate_limited")
+                              or rep.get("configured") is False)
+
+
+def _why_unchecked(rep: dict) -> str:
+    if rep.get("configured") is False:
+        return rep.get("note") or "no API key set"
+    if rep.get("rate_limited"):
+        return "rate-limited"
+    err = str(rep.get("error") or "lookup did not run")
+    if len(err) <= 60:
+        return err
+    # requests' connection errors are long and noisy; the JSON keeps them whole.
+    low = err.lower()
+    if any(t in low for t in ("connection", "resolve", "timed out", "timeout")):
+        return "network error"
+    return err[:57] + "..."
+
+
 def _render_text(a: dict) -> str:
     L = []
     v = a.get("verdict", "inconclusive")
@@ -47,20 +71,20 @@ def _render_text(a: dict) -> str:
         pt = rep.get("phishtank", {}) or {}
         L.append("")
         L.append("Reputation:")
-        if not gsb.get("configured"):
-            L.append("  Safe Browsing: (no GSB_API_KEY set)")
-        elif gsb.get("listed"):
+        if gsb.get("listed"):
             L.append("  Safe Browsing: 🔴 LISTED — " + ", ".join(gsb.get("threat_types") or []))
+        elif _was_checked(gsb):
+            L.append("  Safe Browsing: not listed")
         else:
-            L.append(f"  Safe Browsing: not listed{' (' + gsb['error'] + ')' if gsb.get('error') else ''}")
-        if pt.get("rate_limited"):
-            L.append("  PhishTank: rate-limited (anonymous)")
-        elif pt.get("in_database"):
+            L.append(f"  Safe Browsing: not checked ({_why_unchecked(gsb)})")
+        if pt.get("in_database"):
             L.append(f"  PhishTank: 🔴 in database"
                      f"{' (verified)' if pt.get('verified') else ' (unverified)'}"
                      f"{' — ' + pt['detail_url'] if pt.get('detail_url') else ''}")
-        else:
+        elif _was_checked(pt):
             L.append("  PhishTank: not listed")
+        else:
+            L.append(f"  PhishTank: not checked ({_why_unchecked(pt)})")
 
     br = a.get("browser") or {}
     if br:

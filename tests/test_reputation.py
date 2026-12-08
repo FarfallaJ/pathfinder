@@ -80,3 +80,71 @@ def test_authoritative_hit_floors_verdict():
              "phishtank": {"in_database": False}}}
     s, v, _ = score.compute(a)
     assert s < 60 and v == "phishing"
+
+
+# --- "checked" vs "not listed" -------------------------------------------- #
+from pathfinder.cli import _render_text  # noqa: E402
+
+
+def _rep_lines(gsb, pt):
+    a = {"input": {"type": "url", "value": "http://x.example"}, "url": {},
+         "reputation": {"safe_browsing": gsb, "phishtank": pt},
+         "signals": [], "iocs": []}
+    return [l.strip() for l in _render_text(a).splitlines()
+            if l.strip().startswith(("Safe Browsing:", "PhishTank:"))]
+
+
+def test_phishtank_checked_flag(monkeypatch):
+    monkeypatch.setattr(config, "get_key", lambda n: None)
+    monkeypatch.setattr(phishtank.requests, "post", lambda u, **k: FakeResp(
+        {"results": {"in_database": False}}))
+    assert phishtank.check("http://good.example")["checked"] is True
+
+    def boom(u, **k):
+        raise OSError("network down")
+    monkeypatch.setattr(phishtank.requests, "post", boom)
+    r = phishtank.check("http://good.example")
+    assert r["checked"] is False and r["in_database"] is False and "network down" in r["error"]
+
+
+def test_gsb_checked_flag_and_key_redacted(monkeypatch):
+    monkeypatch.setattr(config, "get_key", lambda n: None)
+    assert safebrowsing.check("http://x.example")["checked"] is False
+    monkeypatch.setattr(config, "get_key", lambda n: "SECRETKEY")
+
+    def boom(u, **k):
+        raise OSError(f"failed to reach {u}")
+    monkeypatch.setattr(safebrowsing.requests, "post", boom)
+    r = safebrowsing.check("http://x.example")
+    assert r["checked"] is False and "SECRETKEY" not in r["error"]
+
+
+def test_render_listed_not_listed_not_checked():
+    listed = _rep_lines({"configured": True, "checked": True, "listed": True,
+                         "threat_types": ["SOCIAL_ENGINEERING"]},
+                        {"checked": True, "in_database": True, "verified": True})
+    assert "LISTED" in listed[0] and "in database" in listed[1]
+
+    clean = _rep_lines({"configured": True, "checked": True, "listed": False},
+                       {"checked": True, "in_database": False})
+    assert clean == ["Safe Browsing: not listed", "PhishTank: not listed"]
+
+    unchecked = _rep_lines({"configured": False, "checked": False, "listed": False,
+                            "note": "GSB_API_KEY not set"},
+                           {"checked": False, "in_database": False, "error": "timeout"})
+    assert unchecked == ["Safe Browsing: not checked (GSB_API_KEY not set)",
+                         "PhishTank: not checked (timeout)"]
+
+    limited = _rep_lines({"configured": True, "checked": False, "listed": False,
+                          "error": "HTTP 503"},
+                         {"checked": False, "in_database": False, "rate_limited": True})
+    assert limited == ["Safe Browsing: not checked (HTTP 503)",
+                       "PhishTank: not checked (rate-limited)"]
+
+
+def test_render_shortens_long_network_errors():
+    err = ("HTTPSConnectionPool(host='checkurl.phishtank.com', port=443): Max retries "
+           "exceeded with url: /checkurl/ (Caused by NameResolutionError(...))")
+    lines = _rep_lines({"configured": True, "checked": True, "listed": False},
+                       {"checked": False, "in_database": False, "error": err})
+    assert lines[1] == "PhishTank: not checked (network error)"
