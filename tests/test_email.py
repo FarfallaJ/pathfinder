@@ -1,25 +1,25 @@
 from pathfinder import emailmsg
 
-_RAW = b"""From: "Microsoft Security" <alerts@secure-microsft-verify.tk>
-Reply-To: harvest@evil.ru
-Return-Path: <bounce@secure-microsft-verify.tk>
+_RAW = b"""From: "Microsoft Security" <alerts@secure-microsft-verify.example>
+Reply-To: harvest@harvest-mail.example
+Return-Path: <bounce@secure-microsft-verify.example>
 Subject: Action required: verify your account
-Authentication-Results: mx.google.com; spf=fail smtp.mailfrom=secure-microsft-verify.tk; dkim=fail header.d=secure-microsft-verify.tk; dmarc=fail
-Received: from mail.evil.ru (mail.evil.ru [45.146.165.37]) by mx.google.com with ESMTPS
+Authentication-Results: mx.google.com; spf=fail smtp.mailfrom=secure-microsft-verify.example; dkim=fail header.d=secure-microsft-verify.example; dmarc=fail
+Received: from mail.harvest-mail.example (mail.harvest-mail.example [203.0.113.37]) by mx.google.com with ESMTPS
 Content-Type: text/plain
 
-Please verify your account at http://secure-microsft-verify.tk/login right now.
+Please verify your account at http://secure-microsft-verify.example/login right now.
 """
 
 
 def test_email_parse_signals():
     e = emailmsg.parse(_RAW)
-    assert e["from_domain"] == "secure-microsft-verify.tk"
+    assert e["from_domain"] == "secure-microsft-verify.example"
     assert e["spf"] == "fail" and e["dkim"] == "fail" and e["dmarc"] == "fail"
     assert e["display_name_spoof"] is True          # "Microsoft" in display name
-    assert e["reply_to_mismatch"] is True           # evil.ru != sender domain
-    assert "http://secure-microsft-verify.tk/login" in e["urls"]
-    assert "45.146.165.37" in e["received_ips"]
+    assert e["reply_to_mismatch"] is True           # harvest-mail.example != sender domain
+    assert "http://secure-microsft-verify.example/login" in e["urls"]
+    assert "203.0.113.37" in e["received_ips"]
 
 
 def test_email_attachment_hash():
