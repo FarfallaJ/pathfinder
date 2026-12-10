@@ -143,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--screenshot-dir", help="directory to save browser screenshots into")
     p.add_argument("--enrich", action="store_true",
                    help="enrich discovered indicators via Station (if installed)")
+    p.add_argument("--passive-only", action="store_true", dest="passive_only",
+                   help="never contact the target from this machine (no fetch/TLS/browser)")
     p.add_argument("--json", action="store_true", help="emit JSON instead of text")
     p.add_argument("--out", help="also write the output to this file")
     args = p.parse_args(argv)
@@ -150,10 +152,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.eml:
         with open(args.eml, "rb") as f:
             result = analyze_email(f.read(), do_render=args.render, do_enrich=args.enrich,
-                                   do_browser=args.browser, screenshot_dir=args.screenshot_dir)
+                                   do_browser=args.browser, screenshot_dir=args.screenshot_dir,
+                                   passive_only=args.passive_only)
     elif args.url:
         result = analyze_url(args.url, do_render=args.render, do_enrich=args.enrich,
-                             do_browser=args.browser, screenshot_dir=args.screenshot_dir)
+                             do_browser=args.browser, screenshot_dir=args.screenshot_dir,
+                             passive_only=args.passive_only)
     else:
         p.error("provide a URL or --eml FILE")
 

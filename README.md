@@ -172,6 +172,27 @@ All keys are optional — Pathfinder degrades cleanly without them. Copy
 Pathfinder reuses Station's key loader too, so one `.env` can serve both tools.
 See [SECURITY.md](SECURITY.md).
 
+## Target contact and VPN check
+
+A normal analysis fetches the URL, reads its TLS certificate and (with
+`--browser`) renders it, so the target sees your egress IP. Two controls:
+
+- `passive_only=True` / `--passive-only`: never contact the target from this
+  machine. Page signals are missing, so the verdict is inconclusive, never benign.
+- `PATHFINDER_REQUIRE_VPN=1`: before contacting the target, check that a VPN
+  tunnel adapter is up and the IPv4 egress ASN is not `PATHFINDER_HOME_ASN`
+  (falls back to `GRAYFOX_HOME_ASN`). If the check fails, the run drops to
+  passive. Needs `pip install -e ".[vpn]"`. Every result carries
+  `target_contact` (mode, reason, egress).
+
+**Which VPNs work.** Any system-wide VPN (WireGuard, OpenVPN, or a commercial
+client). The check is vendor-neutral: the egress ASN must differ from your home
+ASN, and a tunnel adapter must be up. Adapter names are matched against a default
+list; if yours isn't detected, set `PATHFINDER_TUNNEL_IFACES` to a fragment of its name
+(`Get-NetAdapter` on Windows, `ip link` on Linux, `ifconfig` on macOS).
+Proxy-only setups (SOCKS/HTTP proxy, Tor) are **not** supported: some probes open
+direct connections a proxy would not carry, so the check refuses rather than leak.
+
 ## Headless render (optional)
 
 The `--browser` render is keyless but needs Playwright and a Chromium binary:
@@ -198,7 +219,7 @@ pathfinder-mcp            # stdio transport
 
 | Tool | What it does |
 |---|---|
-| `analyze_url` | Full URL analysis; `render` / `browser` / `enrich` flags |
+| `analyze_url` | Full URL analysis; `render` / `browser` / `enrich` / `passive_only` flags |
 | `analyze_email` | Full .eml analysis plus the first link; same flags |
 | `check_reputation` | Safe Browsing + PhishTank only, no structural analysis |
 | `find_lookalikes` | Registered dnstwist-style lookalikes of a domain |

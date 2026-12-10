@@ -34,15 +34,17 @@ def _trim(analysis: dict) -> dict:
 
 
 def _analyze_url(url: str, render: bool = False, browser: bool = False,
-                 enrich: bool = False, screenshot_dir: Optional[str] = None) -> dict:
+                 enrich: bool = False, screenshot_dir: Optional[str] = None,
+                 passive_only: bool = False) -> dict:
     return _trim(_au(url, do_render=render, do_browser=browser, do_enrich=enrich,
-                     screenshot_dir=screenshot_dir))
+                     screenshot_dir=screenshot_dir, passive_only=passive_only))
 
 
 def _analyze_email(eml_text: str, render: bool = False, browser: bool = False,
-                   enrich: bool = False) -> dict:
+                   enrich: bool = False, passive_only: bool = False) -> dict:
     raw = eml_text.encode("utf-8", "replace") if isinstance(eml_text, str) else eml_text
-    return _trim(_ae(raw, do_render=render, do_browser=browser, do_enrich=enrich))
+    return _trim(_ae(raw, do_render=render, do_browser=browser, do_enrich=enrich,
+                     passive_only=passive_only))
 
 
 def _check_reputation(url: str) -> dict:
@@ -72,7 +74,7 @@ def build_server():
 
     @mcp.tool()
     def analyze_url(url: str, render: bool = False, browser: bool = False,
-                    enrich: bool = False) -> dict:
+                    enrich: bool = False, passive_only: bool = False) -> dict:
         """Analyze a suspicious URL (defanged input OK): unwrap protective
         redirectors, follow the redirect chain, check typosquat/lookalike and
         page/credential-form signals, look it up in Google Safe Browsing and
@@ -84,17 +86,21 @@ def build_server():
         includes a one-line `summary` (verdict, score, top reason) and, when a
         render/browser was run, a `screenshot` (local path or urlscan URL). If a
         bot challenge blocks the live page, a keyless Wayback-archive fallback is
-        tried (never solves the challenge)."""
-        return _analyze_url(url, render, browser, enrich)
+        tried (never solves the challenge). passive_only=True never contacts the
+        target from this machine (no static fetch, TLS read or browser); page
+        signals are then missing and the verdict is inconclusive, never benign.
+        With PATHFINDER_REQUIRE_VPN=1 set, a run whose egress check fails drops
+        to passive automatically; `target_contact` says what happened."""
+        return _analyze_url(url, render, browser, enrich, passive_only=passive_only)
 
     @mcp.tool()
     def analyze_email(eml_text: str, render: bool = False, browser: bool = False,
-                      enrich: bool = False) -> dict:
+                      enrich: bool = False, passive_only: bool = False) -> dict:
         """Analyze a raw email given as text (the .eml contents): From / Reply-To
         / Return-Path, SPF/DKIM/DMARC results, display-name spoofing, body URLs
         and attachment hashes, plus full analysis of the first link. Same
-        render/browser/enrich options as analyze_url."""
-        return _analyze_email(eml_text, render, browser, enrich)
+        render/browser/enrich/passive_only options as analyze_url."""
+        return _analyze_email(eml_text, render, browser, enrich, passive_only=passive_only)
 
     @mcp.tool()
     def find_lookalikes(domain: str, limit: int = 200) -> dict:

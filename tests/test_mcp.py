@@ -5,7 +5,7 @@ import pathfinder.mcp_server as m
 def test_analyze_url_helper_trims_html(monkeypatch):
     monkeypatch.setattr(m, "_au",
                         lambda url, do_render=False, do_browser=False, do_enrich=False,
-                        screenshot_dir=None: {
+                        screenshot_dir=None, **kw: {
                             "verdict": "phishing", "score": 80,
                             "browser": {"html": "<BIG>", "cloaking": True,
                                         "screenshot_path": "/tmp/x.png"}})
@@ -18,7 +18,7 @@ def test_analyze_url_helper_trims_html(monkeypatch):
 def test_analyze_email_helper_encodes(monkeypatch):
     captured = {}
 
-    def _fake_ae(raw, do_render=False, do_browser=False, do_enrich=False):
+    def _fake_ae(raw, do_render=False, do_browser=False, do_enrich=False, **kw):
         captured["raw"] = raw
         return {"verdict": "suspicious", "email": {"spf": "fail"}}
 

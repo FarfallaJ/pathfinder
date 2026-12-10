@@ -70,3 +70,16 @@ def screenshot_dir() -> str:
     if val:
         return os.path.expandvars(os.path.expanduser(val))
     return str(Path.home() / "Pictures" / "pathfinder")
+
+
+def setting(name: str) -> str | None:
+    """A non-secret setting (env var or .env), e.g. PATHFINDER_REQUIRE_VPN."""
+    _load_dotenv()
+    val = os.environ.get(name)
+    return val if val not in (None, "") else None
+
+
+def require_vpn() -> bool:
+    """PATHFINDER_REQUIRE_VPN=1: refuse to touch a target unless the egress guard
+    passes (VPN tunnel up, egress ASN not a home ASN). Off by default."""
+    return (setting("PATHFINDER_REQUIRE_VPN") or "").strip().lower() in ("1", "true", "yes", "on")

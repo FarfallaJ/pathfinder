@@ -4,13 +4,50 @@ from urllib.parse import urlparse
 
 from . import (urltools, redirect, infra, brand, typosquat, render, emailmsg,
                iocs, score, station, safebrowsing, phishtank, browser, challenge,
-               wayback)
+               wayback, config, egress)
+
+
+def _contact_gate(passive_only: bool, guard) -> dict:
+    """Decide whether this run may touch the target from this machine.
+
+    passive_only=True never touches it. With PATHFINDER_REQUIRE_VPN=1 (or an
+    explicit guard), the egress guard must pass or the run drops to passive and
+    says why. A passive run is inconclusive about the page, never benign."""
+    if passive_only:
+        return {"allowed": False, "mode": "passive_only",
+                "reason": "passive_only requested; target not contacted"}
+    if guard is None and config.require_vpn():
+        guard = egress.from_config(config.setting)
+    if guard is None:
+        return {"allowed": True, "mode": "direct", "egress_checked": False}
+    try:
+        eg = guard.check()
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        eg = {"ok": False, "reason": f"egress check failed: {type(exc).__name__}"}
+    if not eg.get("ok"):
+        return {"allowed": False, "mode": "egress_refused",
+                "reason": eg.get("reason"), "egress": eg}
+    return {"allowed": True, "mode": "vpn", "egress_checked": True,
+            "egress": {k: eg.get(k) for k in ("ip", "asn", "org", "tunnel")}}
+
+
+def _no_fetch(url: str, why: str) -> dict:
+    """Stand-in for redirect.follow when the target must not be contacted."""
+    return {"final_url": url, "redirect_chain": [], "hops": 0,
+            "shortener_in_chain": False, "error": why, "final_status": None,
+            "final_headers": {}, "final_body": ""}
 
 
 def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
-                do_browser: bool = False, screenshot_dir: str | None = None) -> dict:
+                do_browser: bool = False, screenshot_dir: str | None = None,
+                passive_only: bool = False, guard=None) -> dict:
     unwrapped = urltools.unwrap(url)
-    red = redirect.follow(unwrapped)
+    contact = _contact_gate(passive_only, guard)
+    if contact["allowed"]:
+        red = redirect.follow(unwrapped)
+    else:
+        red = _no_fetch(unwrapped, f"not fetched ({contact['mode']}): {contact['reason']}")
+        do_browser = False  # the headless browser would touch the target too
     final = red["final_url"]
     host = urlparse(final).hostname
 
@@ -117,7 +154,7 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
         "infra": {
             "domain": typo["registrable"],
             "domain_age_days": infra.domain_age(typo["registrable"]),
-            "tls": infra.tls_cert(host),
+            "tls": infra.tls_cert(host) if contact["allowed"] else None,
             "ips": ips,
         },
         "brand": page,
@@ -131,6 +168,7 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
             "phishtank": phishtank.check(final),
         },
         "email": None,
+        "target_contact": contact,
     }
     analysis["iocs"] = iocs.extract(analysis)
     s, v, sigs = score.compute(analysis)
@@ -191,7 +229,8 @@ def _blocked_page(html: str) -> dict:
 
 
 def analyze_email(raw: bytes, do_render: bool = False, do_enrich: bool = False,
-                  do_browser: bool = False, screenshot_dir: str | None = None) -> dict:
+                  do_browser: bool = False, screenshot_dir: str | None = None,
+                  passive_only: bool = False, guard=None) -> dict:
     em = emailmsg.parse(raw)
     analysis = {
         "input": {"type": "email", "value": em.get("subject")},
@@ -202,7 +241,8 @@ def analyze_email(raw: bytes, do_render: bool = False, do_enrich: bool = False,
     # If the email carries URLs, analyze the first http(s) link as the payload URL.
     if em.get("urls"):
         link = analyze_url(em["urls"][0], do_render=do_render, do_enrich=False,
-                           do_browser=do_browser, screenshot_dir=screenshot_dir)
+                           do_browser=do_browser, screenshot_dir=screenshot_dir,
+                           passive_only=passive_only, guard=guard)
         analysis["link_analysis"] = link
         # Lift the link's analysis up for scoring context.
         for k in ("url", "infra", "brand", "typosquat", "render", "browser",
