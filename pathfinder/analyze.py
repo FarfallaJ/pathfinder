@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from . import (urltools, redirect, infra, brand, typosquat, render, emailmsg,
                iocs, score, station, safebrowsing, phishtank, browser, challenge,
-               wayback, config, egress)
+               wayback, config, egress, records)
 
 
 def _contact_gate(passive_only: bool, guard) -> dict:
@@ -29,6 +29,47 @@ def _contact_gate(passive_only: bool, guard) -> dict:
                 "reason": eg.get("reason"), "egress": eg}
     return {"allowed": True, "mode": "vpn", "egress_checked": True,
             "egress": {k: eg.get(k) for k in ("ip", "asn", "org", "tunnel")}}
+
+
+def _reachability(contact: dict, reachable: bool, host: str | None,
+                  domain: str | None, fetch_error: str | None) -> dict:
+    """Why the page was or wasn't analyzed, in words, so an unreachable target
+    never reads as a clean one. Only looked up when a fetch was tried and failed:
+    DNS (through the same egress) and RDAP status, both passive."""
+    if not contact.get("allowed"):
+        return {"status": "not-contacted", "reason": contact.get("reason")}
+    if reachable:
+        return {"status": "reachable", "reason": None}
+    res = records.resolution(host)
+    reg = records.registration(domain) if domain else {}
+    why = records.resolution_reason(res)
+    out = {"dns": {k: res.get(k) for k in ("rcode", "a", "aaaa", "resolves")},
+           "registration": {k: reg.get(k) for k in
+                            ("rdap_found", "status", "last_changed", "registrar")} if reg else None,
+           "findings": records.findings(reg, res) if reg else []}
+    if why:
+        hold = [x for x in (reg.get("status") or []) if x in ("clientHold", "serverHold")]
+        extra = f"; registry status {', '.join(hold)} (domain on hold, likely suspended)" if hold else ""
+        return {"status": "could-not-resolve", "reason": f"DNS {why}{extra}", **out}
+    err = (fetch_error or "no response").strip()
+    return {"status": "unreachable", "reason": err[:200], **out}
+
+
+def _apply_reachability(analysis: dict) -> None:
+    """No page, no page score: an inconclusive verdict on an unanalyzed page
+    gets score None (not a clean-looking 0/100) and the reason instead."""
+    url = analysis.get("url") or {}
+    ra = url.get("reachability") or {}
+    if url.get("reachable", True) or analysis.get("verdict") != "inconclusive":
+        analysis.pop("score_note", None)
+        return
+    analysis["score"] = None
+    label = {"could-not-resolve": "could not resolve",
+             "unreachable": "unreachable",
+             "not-contacted": "not contacted"}.get(ra.get("status"), "page not analyzed")
+    analysis["score_note"] = (f"No score: {label}"
+                              + (f" ({ra['reason']})" if ra.get("reason") else "")
+                              + ". The page was not analyzed; this is not a clean result.")
 
 
 def _no_fetch(url: str, why: str) -> dict:
@@ -135,6 +176,7 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
                         "note": "No archived snapshot available for this URL."}
 
     ips = infra.resolve(host)
+    reachable = bool(red.get("final_status")) or bool(br and br.get("status"))
     analysis = {
         "input": {"type": "url", "value": url},
         "unwrapped": unwrapped,
@@ -148,8 +190,9 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
             "cross_site_redirect": score.cross_site(red["redirect_chain"]),
             "fetch_error": red["error"],
             # True only if the page actually loaded (static fetch or browser).
-            "reachable": bool(red.get("final_status"))
-            or bool(br and br.get("status")),
+            "reachable": reachable,
+            "reachability": _reachability(contact, reachable, host,
+                                          typo["registrable"], red["error"]),
         },
         "infra": {
             "domain": typo["registrable"],
@@ -177,6 +220,7 @@ def analyze_url(url: str, do_render: bool = False, do_enrich: bool = False,
         analysis["enrichment"] = station.enrich_iocs(analysis["iocs"])
         s, v, sigs = score.compute(analysis)
         analysis.update(score=s, verdict=v, signals=sigs)
+    _apply_reachability(analysis)
     analysis["screenshot"] = _screenshot(analysis)
     analysis["summary"] = _summary(analysis)
     return analysis
@@ -202,6 +246,15 @@ def _summary(analysis: dict) -> str:
     reason = top["detail"] if top else "no strong phishing signals fired"
     host = (analysis.get("url") or {}).get("host")
     where = f" [{host}]" if host else ""
+    if sc is None:
+        ra = (analysis.get("url") or {}).get("reachability") or {}
+        what = {"could-not-resolve": "COULD NOT RESOLVE",
+                "unreachable": "UNREACHABLE",
+                "not-contacted": "NOT CONTACTED"}.get(ra.get("status"), "NOT ANALYZED")
+        tail = f" — {ra['reason']}" if ra.get("reason") else ""
+        if top:
+            tail += f"; other signal: {reason}"
+        return f"{v} (no score: {what}){where}{tail}"
     return f"{v} ({sc}/100){where} — {reason}"
 
 

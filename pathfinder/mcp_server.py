@@ -90,7 +90,12 @@ def build_server():
         target from this machine (no static fetch, TLS read or browser); page
         signals are then missing and the verdict is inconclusive, never benign.
         With PATHFINDER_REQUIRE_VPN=1 set, a run whose egress check fails drops
-        to passive automatically; `target_contact` says what happened."""
+        to passive automatically; `target_contact` says what happened.
+        `url.reachability` says why a page wasn't analyzed: could-not-resolve
+        (DNS NXDOMAIN / SERVFAIL / timeout / no address, plus RDAP hold status),
+        unreachable (connection error), or not-contacted. When the verdict is
+        inconclusive because the page wasn't analyzed, `score` is null (not 0)
+        and `score_note` gives the reason."""
         return _analyze_url(url, render, browser, enrich, passive_only=passive_only)
 
     @mcp.tool()
@@ -113,9 +118,13 @@ def build_server():
 
     @mcp.tool()
     def dns_records(domain: str) -> dict:
-        """WHOIS/DNS/mail OSINT for a domain: registrar and registration/expiry
-        dates (RDAP), nameservers, MX, SPF and DMARC records, plus a quick mail-auth
-        posture (enforced / partial / none)."""
+        """WHOIS/DNS/mail OSINT for a domain: registrar, registration/expiry/
+        last-changed dates and EPP status flags (RDAP: clientHold, serverHold,
+        redemptionPeriod, pendingDelete, transfer locks...), nameservers, the
+        current A/AAAA records with the DNS response code (NXDOMAIN, SERVFAIL...),
+        MX, SPF and DMARC, a mail-auth posture (enforced / partial / none), and
+        `findings` such as "registered but on hold / not resolving" (domain
+        likely suspended or taken down)."""
         from .records import records
         return records(domain)
 

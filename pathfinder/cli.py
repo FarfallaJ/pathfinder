@@ -41,7 +41,10 @@ def _why_unchecked(rep: dict) -> str:
 def _render_text(a: dict) -> str:
     L = []
     v = a.get("verdict", "inconclusive")
-    L.append(f"{_EMOJI.get(v, '')} VERDICT: {v.upper()}  ·  phishing score {a.get('score', 0)}/100")
+    if a.get("score") is None and a.get("score_note"):
+        L.append(f"{_EMOJI.get(v, '')} VERDICT: {v.upper()}  ·  {a['score_note']}")
+    else:
+        L.append(f"{_EMOJI.get(v, '')} VERDICT: {v.upper()}  ·  phishing score {a.get('score', 0)}/100")
     if a["input"]["type"] == "url":
         u = a.get("url", {})
         L.append(f"Input:  {a['input']['value']}")
